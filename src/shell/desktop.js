@@ -1,3 +1,5 @@
+import { mountWallpaper } from './wallpaper.js';
+
 // Shell: ikon desktop, taskbar (tombol jendela + jam). Data dirender lewat
 // textContent, tidak pernah innerHTML.
 const el = (tag, props = {}, ...children) => {
@@ -25,7 +27,10 @@ export function mountShell(kernel) {
   const brand = el('span', { className: 'brand', textContent: '⚡ Hawpiw' });
   const tasks = el('div', { className: 'tasks' });
   const clock = el('time', { className: 'clock' });
-  taskbar.append(brand, tasks, clock);
+  const wallpaper = el('button', { className: 'wall-toggle', title: 'Ganti wallpaper', textContent: '🖼️' });
+  wallpaper.setAttribute('aria-label', wallpaper.title);
+  taskbar.append(brand, tasks, wallpaper, clock);
+  mountWallpaper(desktop, wallpaper);
 
   const renderTasks = () => {
     tasks.replaceChildren();

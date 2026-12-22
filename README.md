@@ -4,8 +4,8 @@
 
 **Coba langsung: https://hawpiw-os.pages.dev**
 
-Sistem operasi web **satu file HTML**: ringan, jalan offline, tanpa server. Seluruh OS
-(shell, kernel, filesystem, 3 aplikasi) saat ini berukuran **±38 KB (14 KB gzip)**.
+Sistem operasi web **satu file HTML**: ringan, jalan offline, tanpa server. Desktop, kernel, filesystem,
+dan empat aplikasi bawaan dikemas dalam satu file.
 
 ```bash
 npm install
@@ -61,6 +61,17 @@ Hasil terakhir (Linux, 4 core, CPU diperlambat 4x):
 
 Contoh keputusan yang diambil dari angka ini: modul Cadangan (fflate) dimuat saat
 pertama dipakai, bukan saat boot. Dimuat saat boot, ia menambah boot +15% dan RAM +5 MB.
+
+## Wallpaper desktop
+
+Klik kanan area kosong desktop atau tekan tombol 🖼️ di samping jam. Pilih **Bawaan**,
+**Aurora**, **Senja**, atau **Pilih gambar** (JPG, PNG, WebP hingga 10 MB).
+Pratinjau langsung muncul di desktop. Tekan **Terapkan** untuk menyimpan atau
+**Batal** / Esc untuk mengembalikan tampilan sebelumnya.
+
+Wallpaper disimpan di IndexedDB browser untuk alamat situs tersebut. Gambar tetap
+tersedia saat offline, tidak dikirim ke server, dan tidak masuk ZIP Cadangan.
+Menerapkan pilihan lain mengganti gambar tersimpan.
 
 ## Cadangan (ekspor/impor)
 

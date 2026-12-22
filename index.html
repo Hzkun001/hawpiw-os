@@ -12,6 +12,21 @@
   <main id="desktop" aria-label="Desktop"></main>
   <div id="windows"></div>
   <nav id="taskbar" aria-label="Taskbar"></nav>
+  <dialog id="wallpaper" aria-labelledby="wall-title">
+    <h2 id="wall-title">Wallpaper desktop</h2>
+    <div class="presets">
+      <button class="bawaan">Bawaan</button>
+      <button class="aurora">Aurora</button>
+      <button class="senja">Senja</button>
+    </div>
+    <button id="upload">＋ Pilih gambar</button>
+    <input hidden type="file" accept="image/jpeg,image/png,image/webp">
+    <small role="status"></small>
+    <footer>
+      <button id="cancel">Batal</button>
+      <button id="apply">Terapkan</button>
+    </footer>
+  </dialog>
   <noscript>Hawpiw OS membutuhkan JavaScript.</noscript>
   <script type="module" src="/src/main.js"></script>
 </body>

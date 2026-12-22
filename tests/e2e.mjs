@@ -31,6 +31,48 @@ check('4 ikon app tampil', (await page.locator('.icon').count()) === 4);
 const bootLog = logs.find((l) => l.startsWith('[hawpiw] boot')) ?? '';
 check('boot tercatat', !!bootLog, bootLog);
 
+// Wallpaper desktop: pratinjau, simpan lokal, dan pemulihan setelah reload.
+const wallpaper = page.locator('#wallpaper');
+const toggle = page.getByRole('button', { name: 'Ganti wallpaper' });
+const desktop = page.locator('#desktop');
+const background = () => desktop.evaluate(el => getComputedStyle(el).backgroundImage);
+const saveWallpaper = async () => {
+  await wallpaper.locator('#apply').click();
+  await wallpaper.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.reload();
+  await toggle.click();
+};
+await desktop.click({ button: 'right' });
+await wallpaper.locator('.aurora').click();
+check('pratinjau wallpaper', (await background()).includes('gradient'));
+await wallpaper.locator('#cancel').click();
+await page.waitForFunction(() => document.querySelector('#desktop').className === 'bawaan');
+check('batal mengembalikan bawaan', await background() === 'none');
+await toggle.click();
+await wallpaper.locator('.senja').click();
+await saveWallpaper();
+check('pilihan Senja bertahan', await wallpaper.locator('.senja').getAttribute('aria-pressed') === 'true');
+const photo = wallpaper.locator('input');
+await photo.setInputFiles({ name: 'besar.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(10 * 1024 ** 2 + 1) });
+check('gambar di atas 10 MB ditolak', (await wallpaper.locator('small').textContent()).startsWith('Pilih gambar'));
+await photo.setInputFiles({ name: 'rusak.png', mimeType: 'image/png', buffer: Buffer.from('rusak') });
+await wallpaper.getByText('Gambar tidak dapat dibaca.').waitFor();
+check('gambar rusak tidak mengganti wallpaper', (await background()).includes('gradient'));
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+await photo.setInputFiles({ name: 'foto.png', mimeType: 'image/png', buffer: png });
+await wallpaper.locator('#upload[aria-pressed=true]').waitFor({ timeout: 5000 });
+await saveWallpaper();
+check('gambar lokal bertahan dan dapat dibaca', await desktop.evaluate(async el => {
+  const img = new Image();
+  img.src = getComputedStyle(el).backgroundImage.split('"')[1];
+  await img.decode();
+  return img.naturalWidth === 1;
+}));
+await wallpaper.locator('.bawaan').click();
+await saveWallpaper();
+check('reset ke bawaan bertahan', await background() === 'none');
+await page.keyboard.press('Escape');
+
 // Terminal
 await page.locator('.icon', { hasText: 'Terminal' }).click();
 const term = page.frameLocator('.winbox iframe').last();
@@ -232,6 +274,10 @@ if (shotDir) await page.screenshot({ path: `${shotDir}/desktop-${which}.png` });
 const m = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true });
 const mp = await m.newPage();
 await mp.goto(url);
+await mp.locator('.wall-toggle').tap();
+check('dialog wallpaper muat di layar HP', await mp.locator('#wallpaper').evaluate(el =>
+  el.open && el.scrollWidth <= el.clientWidth && el.offsetWidth <= innerWidth));
+await mp.locator('#cancel').tap();
 await mp.locator('.icon', { hasText: 'Catatan' }).click();
 await mp.waitForTimeout(300);
 const box = await mp.locator('.winbox').boundingBox();
