@@ -2,9 +2,14 @@
 // Backend utama: OPFS (Origin Private File System, API standar browser).
 // Fallback: IndexedDB lewat idb-keyval, untuk browser tanpa OPFS writable
 // atau saat file HTML dibuka langsung dari disk (file://).
-import { createStore, get, set, del, keys } from 'idb-keyval';
+import { createStore, get, set, del, keys, update } from 'idb-keyval';
 
 export class FsError extends Error {}
+
+// Catatan hanya boleh memulai dokumen kosong jika berkas memang belum ada.
+function missing(path) {
+  return Object.assign(new FsError('Tidak ditemukan: ' + path), { missing: true });
+}
 
 /** Ubah path menjadi segmen yang aman. Menolak ".." agar app tidak keluar dari root. */
 export function split(path) {
@@ -23,7 +28,7 @@ const byDirThenName = (a, b) =>
   a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1;
 
 function mapDomError(err, path) {
-  if (err?.name === 'NotFoundError') return new FsError(`Tidak ditemukan: ${path}`);
+  if (err?.name === 'NotFoundError') return missing(path);
   if (err?.name === 'TypeMismatchError') return new FsError(`Jenis tidak cocok (file/folder): ${path}`);
   if (err?.name === 'InvalidModificationError') return new FsError(`Folder tidak kosong: ${path}`);
   return err instanceof Error ? err : new FsError(String(err));
@@ -62,6 +67,24 @@ class OpfsFs {
     });
   }
 
+  create(path) {
+    const segs = split(path);
+    // Serialisasi antarjendela/tab. getFileHandle(create) tidak memotong isi.
+    return navigator.locks.request('hawpiw:' + join(segs), () => this.#wrap(path, async () => {
+      const name = segs.pop();
+      if (!name) throw new FsError('Root bukan file');
+      const dir = await this.#dir(segs);
+      try {
+        await dir.getFileHandle(name);
+      } catch (e) {
+        if (e.name !== 'NotFoundError') throw e;
+        await dir.getFileHandle(name, { create: true });
+        return;
+      }
+      throw new FsError('Sudah ada: ' + path);
+    }));
+  }
+
   write(path, text) {
     return this.#wrap(path, async () => {
       const segs = split(path);
@@ -98,7 +121,7 @@ class IdbFs {
   async list(path = '/') {
     const p = join(split(path));
     const node = await this.#node(p);
-    if (!node) throw new FsError(`Tidak ditemukan: ${p}`);
+    if (!node) throw missing(p);
     if (node.type !== 'dir') throw new FsError(`Bukan folder: ${p}`);
     const prefix = p === '/' ? '/' : p + '/';
     const out = [];
@@ -113,9 +136,21 @@ class IdbFs {
   async read(path) {
     const p = join(split(path));
     const node = await this.#node(p);
-    if (!node) throw new FsError(`Tidak ditemukan: ${p}`);
+    if (!node) throw missing(p);
     if (node.type !== 'file') throw new FsError(`Bukan file: ${p}`);
     return node.data;
+  }
+
+  async create(path) {
+    const segs = split(path);
+    const p = join(segs);
+    segs.pop();
+    if (p === '/' || (await this.#node(join(segs)))?.type !== 'dir') throw new FsError('Folder tidak ditemukan');
+    // update melakukan cek dan penulisan dalam satu transaksi IndexedDB.
+    await update(p, old => {
+      if (old) throw new FsError('Sudah ada: ' + p);
+      return { type: 'file', data: '' };
+    }, this.store);
   }
 
   async write(path, text) {
@@ -140,7 +175,7 @@ class IdbFs {
   async remove(path) {
     const p = join(split(path));
     if (p === '/') throw new FsError('Root tidak bisa dihapus');
-    if (!(await this.#node(p))) throw new FsError(`Tidak ditemukan: ${p}`);
+    if (!(await this.#node(p))) throw missing(p);
     for (const k of await keys(this.store)) if (k === p || k.startsWith(p + '/')) await del(k, this.store);
   }
 }

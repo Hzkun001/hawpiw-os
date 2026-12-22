@@ -1,6 +1,8 @@
+import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { defineConfig } from 'vite';
+import { minifySync } from 'rolldown/experimental';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -50,7 +52,54 @@ ${deps.map((d) => `    ${d.name} ${d.version} (${d.license}) oleh ${author(d.aut
 const sha256 = (text) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`;
 const blocks = (html, tag) => [...html.matchAll(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'gi'))].map((m) => m[1]);
 
-function contentSecurityPolicy() {
+// Aplikasi ?raw tidak melewati minifier Vite. Hash CSP harus memakai
+// teks yang sama persis dengan skrip yang disisipkan ke setiap iframe.
+function minifyScript(code) {
+  const result = minifySync('app.js', code);
+  if (result.errors.length) throw result.errors[0];
+  return result.code;
+}
+
+function compactAssets() {
+  const scripts = new Map();
+  return {
+    name: 'hawpiw-inline-assets',
+    apply: 'build',
+    enforce: 'pre',
+    load(id) {
+      // Vite 8 tetap membungkus import() walau modulePreload: false.
+      // Seluruh aset sudah inline. Biarkan modul Cadangan dievaluasi saat diminta.
+      if (id === '\0vite/preload-helper.js') return 'export const __vitePreload = load => load()';
+      if (!/\/src\/(apps\/[^/]+\.html|sdk\/hawpiw-sdk\.js)\?raw$/.test(id)) return;
+      const path = id.split('?')[0];
+      this.addWatchFile(path);
+      const source = readFileSync(path, 'utf8');
+      const inline = [];
+      const compact = code => {
+        const result = minifyScript(code);
+        inline.push(result);
+        return result;
+      };
+      const text = path.endsWith('.js') ? compact(source) :
+        source.replace(/<script>([\s\S]*?)<\/script>/gi, (_, js) =>
+          '<script>' + compact('(()=>{' + js + '\n})();') + '</script>');
+      scripts.set(path, inline);
+      return 'export default ' + JSON.stringify(text);
+    },
+    transform(css, id) {
+      if (!id.endsWith('/winbox/dist/css/winbox.min.css')) return;
+      // SVG teks memiliki banyak bagian yang sama, sehingga gzip lebih efektif.
+      return css.replace(/url\("?data:image\/svg\+xml;base64,([\w+/=]+)"?\)/g, (_, base64) => {
+        const svg = Buffer.from(base64, 'base64').toString('utf8').replaceAll('"', "'")
+          .replaceAll('#', '%23').replaceAll('<', '%3C').replaceAll('>', '%3E');
+        return 'url("data:image/svg+xml,' + svg + '")';
+      });
+    },
+    api: { scripts },
+  };
+}
+
+function contentSecurityPolicy(assets) {
   return {
     name: 'hawpiw-csp',
     apply: 'build',
@@ -62,9 +111,10 @@ function contentSecurityPolicy() {
       const page = typeof asset.source === 'string' ? asset.source : Buffer.from(asset.source).toString('utf8');
       const apps = readdirSync('src/apps').filter((f) => f.endsWith('.html')).map((f) => readFileSync(`src/apps/${f}`, 'utf8'));
       const pageWithoutScripts = page.replace(/<script\b[\s\S]*?<\/script>/gi, '');
-      const scripts = [...blocks(page, 'script'), ...apps.flatMap((h) => blocks(h, 'script')), readFileSync('src/sdk/hawpiw-sdk.js', 'utf8')];
+      const scripts = blocks(page, 'script').concat(...assets.api.scripts.values());
       const styles = [...blocks(pageWithoutScripts, 'style'), ...apps.flatMap((h) => blocks(h, 'style')), readFileSync('src/sdk/app.css', 'utf8')];
-      const list = (xs) => [...new Set(xs.map(sha256))].join(' ');
+      // Urutan load modul paralel bisa berbeda di tiap mesin.
+      const list = (xs) => [...new Set(xs.map(sha256))].sort().join(' ');
       const policy = [
         "default-src 'none'",
         `script-src ${list(scripts)}`,
@@ -88,10 +138,25 @@ function contentSecurityPolicy() {
   };
 }
 
-// Hasil build = dist/index.html (satu file, semua JS/CSS/app ter-inline)
-// + THIRD-PARTY-LICENSES.txt + berkas dari public/ (mis. _headers Cloudflare).
+// Ukuran deterministik pada versi Node yang sama. Berlaku juga untuk deploy manual.
+function sizeBudget() {
+  return {
+    name: 'hawpiw-size',
+    apply: 'build',
+    writeBundle(_, bundle) {
+      const { budgets } = JSON.parse(readFileSync('perf-budget.json', 'utf8'));
+      const limit = budgets.size_gzip_kb * 1024;
+      const size = gzipSync(bundle['index.html'].source, { level: 9 }).length;
+      if (size > limit) this.error(`index.html gzip -9: ${size} byte melebihi batas ${limit} byte`);
+      this.info(`index.html gzip -9: ${size} / ${limit} byte`);
+    },
+  };
+}
+
+// dist/index.html mandiri, disertai THIRD-PARTY-LICENSES.txt dan isi public/.
+const assets = compactAssets();
 export default defineConfig({
-  plugins: [viteSingleFile(), licenseNotices(), contentSecurityPolicy()],
+  plugins: [assets, viteSingleFile(), licenseNotices(), contentSecurityPolicy(assets), sizeBudget()],
   define: { __HAWPIW_VERSION__: JSON.stringify(pkg.version) },
-  build: { target: 'es2022' },
+  build: { target: 'es2022', modulePreload: false },
 });

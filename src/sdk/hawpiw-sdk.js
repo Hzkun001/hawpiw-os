@@ -13,7 +13,7 @@
     if (e.source !== parent || !m || m.hawpiw !== 1 || !pending.has(m.id)) return;
     const { resolve, reject } = pending.get(m.id);
     pending.delete(m.id);
-    m.ok ? resolve(m.result) : reject(new Error(m.error));
+    m.ok ? resolve(m.result) : reject(Object.assign(new Error(m.error), { missing: m.missing }));
   });
   const call = (name, ...args) => new Promise((resolve, reject) => {
     const id = ++seq;
@@ -25,12 +25,13 @@
     fs: {
       list: (p) => call('fs.list', p),
       read: (p) => call('fs.read', p),
+      create: (p) => call('fs.create', p),
       write: (p, t) => call('fs.write', p, t),
       mkdir: (p) => call('fs.mkdir', p),
       remove: (p) => call('fs.remove', p),
     },
     app: { list: () => call('app.list'), launch: (id, args) => call('app.launch', id, args) },
-    win: { setTitle: (t) => call('win.setTitle', t) },
+    win: { dirty: (value) => call('win.dirty', value), setTitle: (t) => call('win.setTitle', t) },
     backup: {
       export: () => call('backup.export'),
       import: (data, mode) => call('backup.import', data, mode),

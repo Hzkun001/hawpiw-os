@@ -1,23 +1,37 @@
 # Hawpiw OS ⚡
 
 [![CI](https://github.com/Hzkun001/hawpiw-os/actions/workflows/ci.yml/badge.svg)](https://github.com/Hzkun001/hawpiw-os/actions/workflows/ci.yml)
+[![Rilis terbaru](https://img.shields.io/github/v/release/Hzkun001/hawpiw-os?label=versi)](https://github.com/Hzkun001/hawpiw-os/releases/latest)
 
-**Coba langsung: https://hawpiw-os.pages.dev**
+[Coba di browser](https://hawpiw-os.pages.dev) · [Unduh rilis terbaru](https://github.com/Hzkun001/hawpiw-os/releases/latest) · [Riwayat versi](https://github.com/Hzkun001/hawpiw-os/releases)
 
 Sistem operasi web **satu file HTML**: ringan, jalan offline, tanpa server. Desktop, kernel, filesystem,
 dan empat aplikasi bawaan dikemas dalam satu file.
 
+Untuk penggunaan offline, unduh ZIP `hawpiw-os-vX.Y.Z.zip` dari bagian **Assets**,
+ekstrak, lalu buka `index.html`. Untuk melihat versi yang sedang berjalan, buka
+**Terminal** dan ketik `info`.
+
+## Pengembangan
+
 ```bash
-npm install
+npm ci
 npm run dev          # pengembangan
 npm run build        # hasil: dist/index.html (satu file, bisa dibuka langsung dari disk)
-npm run preview      # sajikan dist/ di http://localhost:4173
-node tests/e2e.mjs http://localhost:4173/ chromium   # atau firefox / webkit
+npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
+# Di terminal lain
+node tests/e2e.mjs http://127.0.0.1:4173/ chromium   # atau firefox / webkit
 ```
+
+## v0.1.1 · Perlindungan data
+
+- **Berkas** menolak nama yang sudah dipakai saat menekan **+ File**, termasuk jika dua jendela membuat file bersamaan. Perintah tulis di Terminal dan tombol **Simpan** tetap bisa memperbarui isi.
+- **Catatan** menawarkan **Simpan**, **Buang**, atau **Batal** ketika jendela ditutup dengan perubahan yang belum disimpan. Jika penulisan gagal atau ada edit baru selama penyimpanan, editor tetap terbuka. Kesalahan baca ditampilkan agar berkas tidak tertimpa dokumen kosong.
+- Saat ada draf, Hawpiw meminta browser memperingatkan pengguna sebelum memuat ulang atau menutup tab. Simpan pekerjaan secara berkala karena browser tidak selalu menampilkan peringatan ini.
 
 ## Deploy (Cloudflare Pages)
 
-Otomatis: setiap push ke `main` yang lulus e2e di ketiga browser di-deploy oleh CI
+CI menjalankan deploy untuk push ke `main` setelah build dan tes E2E di ketiga browser lulus
 (secret `CLOUDFLARE_API_TOKEN` berizin Pages saja + `CLOUDFLARE_ACCOUNT_ID`). Manual:
 
 ```bash
@@ -31,14 +45,24 @@ dengan `ECONNRESET` di jaringan yang tidak stabil. Aman diulang (upload berbasis
 
 ## Performa
 
-Target utama proyek ini adalah **performa saat dipakai** di perangkat murah, bukan cepat jadi.
-`perf-budget.json` berisi anggaran; `tests/perf.mjs` mengukur di Chromium dengan CPU
-diperlambat 4x dan gagal bila median melewati anggaran.
+Hawpiw OS menargetkan perangkat murah. Setiap build memeriksa ukuran HTML akhir
+dengan gzip level 9 sesuai `perf-budget.json` dan gagal jika melebihi 25 KiB.
+Skrip aplikasi dan SDK diperkecil sebelum hash CSP dihitung. Ikon SVG WinBox
+disematkan sebagai teks, dan modul Cadangan tetap dimuat saat diperlukan.
+
+`tests/perf.mjs` mengukur median di Chromium dengan CPU diperlambat 4×. Perintah
+ini gagal jika anggaran terlampaui. CI melaporkan hasil waktu dan RAM sebagai
+peringatan karena kecepatan runner bisa berubah.
 
 ```bash
-npm run build && npm run preview &
-npm run perf -- http://localhost:4173/            # 15 sampel, ~40 detik
-npm run perf -- http://localhost:4173/ --json hasil.json
+# Jalankan sekali jika browser belum tersedia
+npx playwright-core install chromium firefox webkit
+# Saat server preview di atas sudah berjalan
+npm run perf -- http://127.0.0.1:4173/ --json hasil.json
+for browser in chromium firefox webkit; do
+  node tests/e2e.mjs http://127.0.0.1:4173/ "$browser" || exit 1
+  node tests/e2e.mjs "file://$PWD/dist/index.html" "$browser" || exit 1
+done
 ```
 
 Metodenya meniru [google/tachometer](https://github.com/google/tachometer) (kini diarsipkan):
@@ -46,21 +70,24 @@ browser baru per sampel, sampel pemanasan dibuang, dilaporkan median, IQR, dan i
 kepercayaan 95% median (bootstrap). Waktu diambil dari `performance.measure` milik OS
 (`hawpiw:boot`, `hawpiw:launch:<app>`); RAM dari PSS proses renderer di `/proc` (Linux).
 
-Hasil terakhir (Linux, 4 core, CPU diperlambat 4x):
+Pengukuran v0.1.1 di Linux ARM64 lokal (Node 24.22.3, Chromium Playwright 1.66.0,
+15 sampel setelah dua pemanasan, CPU diperlambat 4×, wallpaper bawaan).
+Hasil waktu dan RAM bergantung pada mesin.
 
 | Metrik | Median | Anggaran |
-|---|---|---|
-| Boot sampai shell siap | 222 ms | 300 ms |
-| First contentful paint | 268 ms | 300 ms |
-| Buka app pertama (cold start, termasuk proses sandbox baru) | 81 ms | 100 ms |
-| Buka app berikutnya | 39–47 ms | 60 ms |
-| RAM desktop (PSS) | 87 MB, di mana ~68 MB adalah Chromium sendiri | 95 MB |
-| RAM tambahan per app | 14 MB | 18 MB |
-| Ukuran (gzip) | 23,5 KB | 25 KB |
-| Kebocoran setelah 40 kali buka-tutup app | +2 KB heap, dokumen & proses kembali | 16 KB |
+|---|---:|---:|
+| Boot sampai shell siap | 73,2 ms | 300 ms |
+| Konten pertama tampil | 96 ms | 300 ms |
+| Buka aplikasi pertama | 33,9 ms | 100 ms |
+| Buka aplikasi berikutnya | 17,7–19,3 ms | 60 ms |
+| RAM desktop (PSS) | 72,4 MiB | 95 MiB |
+| RAM tambahan per aplikasi | 6,9 MiB | 18 MiB |
+| Ukuran HTML (gzip level 9) | 24,6 KiB | 25 KiB |
 
-Contoh keputusan yang diambil dari angka ini: modul Cadangan (fflate) dimuat saat
-pertama dipakai, bukan saat boot. Dimuat saat boot, ia menambah boot +15% dan RAM +5 MB.
+Setelah 25 siklus pemanasan dan 40 siklus buka-tutup Catatan, heap JS bertambah
+4,7 KiB dari batas 16 KiB. Jumlah dokumen, node DOM, listener, dan proses
+renderer kembali ke angka awal. Jumlah proses diukur lewat Chrome DevTools Protocol,
+termasuk di macOS. Pengukuran PSS tetap khusus Linux.
 
 ## Wallpaper desktop
 

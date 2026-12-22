@@ -35,13 +35,15 @@ const SANDBOX = 'allow-scripts allow-modals';
 const SYSCALLS = {
   'fs.list':   { perm: 'fs', run: (k, p, [path]) => k.fs.list(path) },
   'fs.read':   { perm: 'fs', run: (k, p, [path]) => k.fs.read(path) },
+  'fs.create': { perm: 'fs', run: (k, p, [path]) => k.fs.create(path) },
   'fs.write':  { perm: 'fs', run: (k, p, [path, text]) => k.fs.write(path, text) },
   'fs.mkdir':  { perm: 'fs', run: (k, p, [path]) => k.fs.mkdir(path) },
   'fs.remove': { perm: 'fs', run: (k, p, [path]) => k.fs.remove(path) },
   'app.list':  { run: (k) => k.listApps() },
   'app.launch': { perm: 'launch', run: (k, p, [id, args]) => k.launch(id, args).pid },
   'win.setTitle': { run: (k, p, [title]) => { p.win.setTitle(`${p.app.icon} ${String(title).slice(0, 80)}`); } },
-  'proc.exit': { run: (k, p) => { p.win.close(); } },
+  'win.dirty': { run: (k, p, [dirty]) => { k.setDirty(p, dirty); } },
+  'proc.exit': { run: (k, p) => { p.win.close(true); } },
   'sys.info':  { run: (k) => ({ version: VERSION, fsBackend: k.fs.backend, processes: k.procs.size, apps: k.apps.size }) },
   'backup.export': {
     perm: 'backup',
@@ -113,6 +115,13 @@ export class Kernel extends EventTarget {
     window.addEventListener('message', (e) => this.#onMessage(e));
   }
 
+  // Minta peringatan reload hanya selama ada perubahan yang belum disimpan.
+  setDirty(proc, dirty) {
+    proc.dirty = dirty;
+    window.onbeforeunload = [...this.procs.values()].some(p => p.dirty)
+      ? e => { e.preventDefault(); return ''; } : null;
+  }
+
   listApps() {
     return [...this.apps.values()].map(({ id, name, icon }) => ({ id, name, icon }));
   }
@@ -135,7 +144,7 @@ export class Kernel extends EventTarget {
       // Dokumen kedua di frame ini = app berpindah halaman. Halaman baru bukan
       // app yang kita jalankan, jadi prosesnya dihentikan.
       console.warn(`[hawpiw] ${app.name} berpindah halaman; proses ${pid} dihentikan`);
-      proc.win.close();
+      proc.win.close(true);
     });
     frame.srcdoc = buildDoc(app, { token, args });
 
@@ -154,8 +163,13 @@ export class Kernel extends EventTarget {
       onfocus: () => this.#changed(),
       onminimize: () => this.#changed(),
       onrestore: () => this.#changed(),
-      onclose: () => {
+      onclose: (force) => {
+        if (!force && proc.dirty) {
+          frame.contentWindow.postMessage({ close: true }, '*');
+          return true;
+        }
         this.procs.delete(frame.contentWindow);
+        if (proc.dirty) this.setDirty(proc, false);
         queueMicrotask(() => this.#changed());
       },
     });
@@ -185,7 +199,7 @@ export class Kernel extends EventTarget {
       const args = Array.isArray(msg.args) ? msg.args : [];
       reply({ ok: true, result: await sc.run(this, proc, args) });
     } catch (err) {
-      reply({ ok: false, error: err?.message ?? String(err) });
+      reply({ ok: false, error: err?.message ?? String(err), missing: err?.missing });
     }
   }
 }

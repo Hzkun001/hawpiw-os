@@ -71,9 +71,12 @@ function pssKB(pid) {
     return m ? Number(m[1]) : 0;
   } catch { return 0; }
 }
-async function rendererPss(bcdp) {
+async function rendererPids(bcdp) {
   const { processInfo } = await bcdp.send('SystemInfo.getProcessInfo');
-  const pids = processInfo.filter((p) => p.type === 'renderer').map((p) => p.id);
+  return processInfo.filter((p) => p.type === 'renderer').map((p) => p.id);
+}
+async function rendererPss(bcdp) {
+  const pids = await rendererPids(bcdp);
   return { count: pids.length, mb: pids.reduce((s, p) => s + pssKB(p), 0) / 1024 };
 }
 
@@ -143,7 +146,7 @@ async function counters(cdp, bcdp) {
   await cdp.send('HeapProfiler.collectGarbage');
   const dom = await cdp.send('Memory.getDOMCounters');
   const { usedSize } = await cdp.send('Runtime.getHeapUsage');
-  const procs = hasProc ? (await rendererPss(bcdp)).count : NaN;
+  const procs = (await rendererPids(bcdp)).length;
   const procsOpen = await cdp.send('Runtime.evaluate', { expression: 'window.hawpiwKernel.procs.size', returnByValue: true });
   return { documents: dom.documents, nodes: dom.nodes, listeners: dom.jsEventListeners, heapKB: usedSize / 1024, renderers: procs, openApps: procsOpen.result.value };
 }

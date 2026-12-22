@@ -5,41 +5,78 @@
   body{display:flex;flex-direction:column}
   textarea{flex:1;border:0;border-radius:0;resize:none;padding:12px;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--bg)}
   textarea:focus-visible{outline:none}
+  dialog{background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:10px}
 </style>
 </head>
 <body>
   <div class="bar">
-    <input id="path" class="grow" aria-label="Path file">
-    <button id="save">Simpan</button>
-    <span id="status" class="muted"></span>
+    <input id="path" disabled class="grow" aria-label="Path file">
+    <button id="save" disabled>Simpan</button>
+    <span id="status" class="muted" role="status"></span>
   </div>
-  <textarea id="text" spellcheck="false" placeholder="Tulis sesuatu…"></textarea>
+  <textarea id="text" disabled spellcheck="false" placeholder="Tulis sesuatu…"></textarea>
+  <dialog aria-label="Perubahan belum disimpan">
+    <p>Simpan perubahan sebelum menutup?</p>
+    <button id="cancel">Batal</button>
+    <button id="discard">Buang</button>
+    <button id="keep">Simpan</button>
+  </dialog>
 <script>
   const $ = (id) => document.getElementById(id);
-  let dirty = false;
+  const path = $('path'), text = $('text'), button = $('save');
+  const dialog = document.querySelector('dialog');
   const status = (t, isErr) => { $('status').textContent = t; $('status').className = isErr ? 'err' : 'muted'; };
+  const title = () => hawpiw.win.setTitle('Catatan — ' + path.value.split('/').pop());
 
-  async function load(path) {
-    $('path').value = path;
-    hawpiw.win.setTitle('Catatan — ' + path.split('/').pop());
-    try { $('text').value = await hawpiw.fs.read(path); status(''); }
-    catch { $('text').value = ''; status('file baru'); }
-    dirty = false;
+  async function load() {
+    path.value = hawpiw.args.path || '/home/catatan.txt';
+    title();
+    try { text.value = await hawpiw.fs.read(path.value); }
+    catch (e) {
+      if (!e.missing) return status(e.message, true);
+      status('file baru');
+    }
+    path.disabled = text.disabled = button.disabled = false;
   }
-  async function save() {
+
+  let dirty = false;
+  function edit() {
+    if (!dirty) {
+      dirty = true;
+      hawpiw.win.dirty(true);
+      status('belum disimpan');
+    }
+  }
+  async function save(close) {
+    if (button.disabled) return;
+    button.disabled = true;
+    const file = path.value, content = text.value;
     try {
-      await hawpiw.fs.write($('path').value, $('text').value);
+      await hawpiw.fs.write(file, content);
+      if (file !== path.value || content !== text.value) return status('belum disimpan');
       dirty = false;
+      hawpiw.win.dirty(false);
       status('tersimpan');
-      hawpiw.win.setTitle('Catatan — ' + $('path').value.split('/').pop());
+      title();
+      if (close) hawpiw.exit();
     } catch (e) { status(e.message, true); }
+    finally { button.disabled = false; }
   }
-  $('save').onclick = save;
-  $('text').oninput = () => { if (!dirty) { dirty = true; status('belum disimpan'); } };
-  addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  button.onclick = () => save(false);
+  text.oninput = path.oninput = edit;
+  addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (!dialog.open) save(false);
+    }
   });
-  load(hawpiw.args.path || '/home/catatan.txt');
+  addEventListener('message', e => {
+    if (e.source === parent && e.data?.close && !button.disabled) dialog.showModal();
+  });
+  $('cancel').onclick = () => dialog.close();
+  $('discard').onclick = hawpiw.exit;
+  $('keep').onclick = () => { dialog.close(); save(true); };
+  load();
 </script>
 </body>
 </html>

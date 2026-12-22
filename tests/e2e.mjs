@@ -58,9 +58,14 @@ check('gambar di atas 10 MB ditolak', (await wallpaper.locator('small').textCont
 await photo.setInputFiles({ name: 'rusak.png', mimeType: 'image/png', buffer: Buffer.from('rusak') });
 await wallpaper.getByText('Gambar tidak dapat dibaca.').waitFor();
 check('gambar rusak tidak mengganti wallpaper', (await background()).includes('gradient'));
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
 await photo.setInputFiles({ name: 'foto.png', mimeType: 'image/png', buffer: png });
-await wallpaper.locator('#upload[aria-pressed=true]').waitFor({ timeout: 5000 });
+try {
+  await wallpaper.locator('#upload[aria-pressed=true]').waitFor({ timeout: 5000 });
+} catch (e) {
+  console.error('Status unggah:', await wallpaper.locator('small').textContent());
+  throw e;
+}
 await saveWallpaper();
 check('gambar lokal bertahan dan dapat dibaca', await desktop.evaluate(async el => {
   const img = new Image();
@@ -76,6 +81,14 @@ await page.keyboard.press('Escape');
 // Terminal
 await page.locator('.icon', { hasText: 'Terminal' }).click();
 const term = page.frameLocator('.winbox iframe').last();
+const controls = await page.locator('.wb-control span').evaluateAll(buttons => Promise.all(buttons.map(async b => {
+  const image = new Image();
+  const url = getComputedStyle(b).backgroundImage.match(/^url\(["']?(.*?)["']?\)$/);
+  if (!url) return false;
+  image.src = url[1];
+  try { await image.decode(); return image.naturalWidth > 0; } catch { return false; }
+})));
+check('empat ikon kontrol jendela tampil', controls.length === 4 && controls.every(Boolean), controls.join(', '));
 const input = term.locator('#in');
 await input.waitFor();
 const run = async (cmd) => { await input.fill(cmd); await input.press('Enter'); await page.waitForTimeout(150); };
@@ -105,13 +118,29 @@ check('hapus root ditolak', sec.rmRoot !== 'LOLOS', sec.rmRoot);
 // Berkas -> buka file di Catatan (izin launch)
 await page.locator('.icon', { hasText: 'Berkas' }).click();
 const files = page.frameLocator('.winbox iframe').last();
+const readFile = path => page.evaluate(path => window.hawpiwKernel.fs.read(path), path);
+const original = await readFile('/home/tes.txt');
+page.once('dialog', dialog => dialog.accept('tes.txt'));
+await files.locator('#newfile').click();
+await files.locator('#msg.err').waitFor();
+check('+ File menolak nama yang sama tanpa mengosongkan isi',
+  (await files.locator('#msg').innerText()).includes('Sudah ada') && await readFile('/home/tes.txt') === original);
+
+// Dua jendela mengirim syscall create untuk path yang sama (termasuk alias path).
+const filesFrame = page.frames().filter(f => f !== page.mainFrame() && f.url() === 'about:srcdoc').at(-1);
+const create = (frame, path) => frame.evaluate(path =>
+  hawpiw.fs.create(path).then(() => 'dibuat', e => e.message), path);
+const results = await Promise.all([create(filesFrame, '/home/baru.txt'), create(termFrame, '/home/./baru.txt')]);
+check('persis satu pembuatan berhasil', results.filter(r => r === 'dibuat').length === 1
+  && results.some(r => r.includes('Sudah ada')) && await readFile('/home/baru.txt') === '', results.join(', '));
+await filesFrame.evaluate(() => hawpiw.fs.remove('/home/baru.txt'));
 await files.locator('li', { hasText: 'tes.txt' }).dblclick();
 const notes = page.frameLocator('.winbox iframe').last();
-await page.waitForTimeout(400);
+await notes.locator('#text:enabled').waitFor();
 check('Catatan membuka tes.txt', (await notes.locator('#text').inputValue()).includes('halo dunia'));
 await notes.locator('#text').fill('diubah lewat Catatan');
 await notes.locator('#text').press('Control+s');
-await page.waitForTimeout(300);
+await notes.getByText('tersimpan', { exact: true }).waitFor();
 check('Ctrl+S menyimpan', (await notes.locator('#status').innerText()) === 'tersimpan');
 
 // Izin: Catatan tidak punya "launch"
@@ -122,6 +151,60 @@ const deniedBackup = await notesFrame.evaluate(() => hawpiw.backup.export().then
 check('izin backup ditolak untuk Catatan', deniedBackup.includes('Izin'), deniedBackup);
 
 check('taskbar menampilkan 3 jendela', (await page.locator('.task').count()) === 3);
+
+// Catatan tidak boleh hilang saat menutup, termasuk bila penyimpanan gagal.
+const closeNotes = async () => {
+  await page.locator('.winbox .wb-close').last().click();
+  await notes.locator('dialog[open]').waitFor({ timeout: 5000 });
+};
+await notes.locator('#text').fill('draf');
+await closeNotes();
+const reloadGuard = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+check('draf meminta konfirmasi saat reload', await reloadGuard());
+await notes.locator('#cancel').click();
+check('Batal mempertahankan draf', await notes.locator('#text').inputValue() === 'draf');
+await notes.locator('#path').fill('/home/../salah');
+await closeNotes();
+await notes.locator('#keep').click();
+await notes.locator('#status.err').waitFor();
+check('gagal simpan mempertahankan editor dan isi', await notes.locator('#text').inputValue() === 'draf');
+await closeNotes();
+await notes.locator('#discard').click();
+await page.waitForFunction(() => hawpiwKernel.procs.size === 2);
+check('Buang tidak mengubah berkas', await readFile('/home/tes.txt') === 'diubah lewat Catatan');
+
+await page.locator('.icon', { hasText: 'Catatan' }).click();
+await notes.locator('#text').fill('versi awal');
+// Tahan write pertama sampai editor menerima edit selanjutnya.
+await page.evaluate(() => {
+  const fs = hawpiwKernel.fs;
+  const write = fs.write.bind(fs);
+  fs.write = (...args) => new Promise(resolve => {
+    window.finishWrite = () => { fs.write = write; resolve(write(...args)); };
+  });
+});
+await notes.locator('#save').click();
+await page.waitForFunction(() => !!window.finishWrite);
+await notes.locator('#text').fill('versi terbaru');
+await page.evaluate(() => window.finishWrite());
+await notes.locator('#save:enabled').waitFor();
+check('edit selama simpan tetap ditandai belum disimpan',
+  await notes.locator('#status').innerText() === 'belum disimpan'
+  && await readFile('/home/catatan.txt') === 'versi awal');
+await closeNotes();
+await notes.locator('#keep').click();
+await page.waitForFunction(() => hawpiwKernel.procs.size === 2);
+check('Simpan saat menutup menulis versi terbaru', await readFile('/home/catatan.txt') === 'versi terbaru');
+
+check('setelah Catatan ditutup reload tidak dihalangi', !(await reloadGuard()));
+
+// Gagal membaca selain "tidak ditemukan" tidak boleh dianggap file kosong.
+await page.evaluate(() => hawpiwKernel.launch('notes', { path: '/home' }).pid);
+await notes.locator('#status.err').waitFor();
+check('Catatan melindungi target yang gagal dibaca', await notes.locator('#save').isDisabled()
+  && await notes.locator('#text').isDisabled());
+await page.locator('.winbox .wb-close').last().click();
+await page.waitForFunction(() => hawpiwKernel.procs.size === 2);
 
 // Persistensi setelah reload
 await page.reload();
@@ -140,6 +223,7 @@ await bk.locator('#exportResult.ok').waitFor();
 check('nama file cadangan bertanggal', /^hawpiw-cadangan-\d{4}-\d{2}-\d{2}-\d{4}\.zip$/.test(dl.suggestedFilename()), dl.suggestedFilename());
 const zipped = unzipSync(readFileSync(zipPath));
 const man = JSON.parse(strFromU8(zipped['hawpiw-backup.json']));
+check('versi cadangan sama dengan paket', man.version === JSON.parse(readFileSync('package.json', 'utf8')).version);
 check('zip berisi manifest & berkas', man.app === 'hawpiw-os' && strFromU8(zipped['files/home/tes.txt']) === 'diubah lewat Catatan',
   Object.keys(zipped).join(', '));
 

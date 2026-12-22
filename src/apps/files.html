@@ -58,7 +58,7 @@
   $('path').onchange = () => { cwd = $('path').value || '/'; render(); };
   $('newfile').onclick = async () => {
     const n = prompt('Nama file baru:', 'catatan.txt');
-    if (n) { try { await hawpiw.fs.write(joinPath(cwd, n), ''); render(); } catch (e) { say(e.message, true); } }
+    if (n) { try { await hawpiw.fs.create(joinPath(cwd, n)); render(); } catch (e) { say(e.message, true); } }
   };
   $('newdir').onclick = async () => {
     const n = prompt('Nama folder baru:');
