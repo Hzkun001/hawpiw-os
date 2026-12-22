@@ -41,6 +41,7 @@ const saveWallpaper = async () => {
   await wallpaper.waitFor({ state: 'hidden', timeout: 5000 });
   await page.reload();
   await toggle.click();
+  await wallpaper.waitFor({ state: 'visible', timeout: 5000 });
 };
 await desktop.click({ button: 'right' });
 await wallpaper.locator('.aurora').click();
@@ -77,6 +78,7 @@ await wallpaper.locator('.bawaan').click();
 await saveWallpaper();
 check('reset ke bawaan bertahan', await background() === 'none');
 await page.keyboard.press('Escape');
+await wallpaper.waitFor({ state: 'hidden', timeout: 5000 });
 
 // Terminal
 await page.locator('.icon', { hasText: 'Terminal' }).click();
@@ -90,15 +92,24 @@ const controls = await page.locator('.wb-control span').evaluateAll(buttons => P
 })));
 check('empat ikon kontrol jendela tampil', controls.length === 4 && controls.every(Boolean), controls.join(', '));
 const input = term.locator('#in');
-await input.waitFor();
-const run = async (cmd) => { await input.fill(cmd); await input.press('Enter'); await page.waitForTimeout(150); };
+// Klik di dalam iframe agar Enter masuk ke Terminal sesudah fokus dialog kembali ke taskbar.
+await input.click();
+const run = async (cmd) => {
+  await input.fill(cmd);
+  await input.press('Enter');
+};
+const output = term.locator('#out > div:not(.p)');
 await run('ls');
-check('ls menampilkan file sambutan', (await term.locator('#out').innerText()).includes('selamat-datang.txt'));
+await output.filter({ hasText: 'selamat-datang.txt' }).waitFor();
+check('ls menampilkan file sambutan', (await output.allTextContents()).some(s => s.includes('selamat-datang.txt')));
 await run('echo halo dunia > tes.txt');
+await page.waitForFunction(() => hawpiwKernel.fs.read('/home/tes.txt').then(s => s.trim() === 'halo dunia', () => false));
 await run('cat tes.txt');
-check('echo + cat ke filesystem', (await term.locator('#out').innerText()).includes('halo dunia'));
+await output.filter({ hasText: /^halo dunia\s*$/ }).waitFor();
+check('echo + cat ke filesystem', (await output.last().textContent()).trim() === 'halo dunia');
 await run('cat /tidak/ada.txt');
-check('error file tidak ada tampil', (await term.locator('.err').count()) >= 1);
+await term.locator('#out .err').waitFor();
+check('error file tidak ada tampil', (await term.locator('#out .err').innerText()).includes('Tidak ditemukan'));
 
 // Keamanan sandbox (dievaluasi dari dalam iframe app)
 const termFrame = page.frames().find((f) => f !== page.mainFrame() && f.url() === 'about:srcdoc');
